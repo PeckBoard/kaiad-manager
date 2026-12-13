@@ -168,66 +168,19 @@ fn unwrap_tool_result(name: &str, result: &serde_json::Value) -> Result<serde_js
     Ok(serde_json::from_str(&joined).unwrap_or(serde_json::json!({ "text": joined })))
 }
 
-/// `kaiad_configure` — store `base_url` / `api_key`, then (by default) verify
-/// by handshaking with the endpoint.
-pub fn configure_tool(args: serde_json::Value) -> Result<serde_json::Value, String> {
-    let base_url = args
-        .get("base_url")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let api_key = args
-        .get("api_key")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let verify = args.get("verify").and_then(|v| v.as_bool()).unwrap_or(true);
-    if base_url.is_none() && api_key.is_none() {
-        return Err(
-            "nothing to configure — pass base_url and/or api_key (or use kaiad_status to inspect \
-             the current state)"
-                .to_string(),
-        );
-    }
-    if let Some(url) = base_url {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err("base_url must start with http:// or https://".to_string());
-        }
-        config::set_setting("base_url", url)?;
-    }
-    if let Some(key) = api_key {
-        config::set_setting("api_key", key)?;
-    }
-    mcp_client::invalidate_session();
-
-    let mut out = serde_json::json!({ "saved": true });
-    if let Some(url) = base_url {
-        out["base_url"] = url.into();
-    }
-    if let Some(key) = api_key {
-        out["api_key"] = config::mask_key(key).into();
-    }
-    if verify {
-        match config::load()
-            .and_then(|cfg| mcp_client::initialize_fresh(&cfg).map(|(_, init)| (cfg, init)))
-        {
-            Ok((cfg, init)) => {
-                out["verified"] = true.into();
-                if let Some(v) = init.get("serverInfo") {
-                    out["server"] = v.clone();
-                }
-                if let Ok(tools) = mcp_client::list_tools(&cfg) {
-                    out["tool_count"] = tools.len().into();
-                }
-            }
-            Err(e) => {
-                out["verified"] = false.into();
-                out["verify_error"] = e.into();
-            }
-        }
-    }
-    Ok(out)
+/// `kaiad_configure` — `base_url` names the network origin this plugin may
+/// reach and `api_key` is a secret, so both are written only through the
+/// admin settings API (the host refuses a plugin's write). The tool keeps its
+/// name for sessions that know it and answers with where to configure them.
+pub fn configure_tool(_args: serde_json::Value) -> Result<serde_json::Value, String> {
+    Err(CONFIGURE_IN_SETTINGS.to_string())
 }
+
+/// The `kaiad_configure` answer.
+pub const CONFIGURE_IN_SETTINGS: &str = "kaiad_configure changes nothing: configure this in \
+     Settings. An operator sets the Kaiad panel URL (base_url) and API credential (api_key) in \
+     Settings → Plugins → kaiad-manager; a plugin cannot write them. Use kaiad_status to check \
+     the connection.";
 
 #[cfg(test)]
 mod tests {

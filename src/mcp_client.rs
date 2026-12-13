@@ -1,6 +1,6 @@
 //! A minimal MCP client speaking Streamable HTTP against the Kaiad MCP
-//! endpoint (`POST <base_url>/mcp`), built on the `peckboard_http_request`
-//! host function.
+//! endpoint (`POST <base_url>/mcp`), built on the host's `http-request`
+//! function.
 //!
 //! Kaiad's server runs the Streamable HTTP transport in **stateless mode**: a
 //! fresh MCP session per request, bound to the calling credential's tenant
@@ -22,9 +22,11 @@
 //! plain JSON or as an SSE stream with the response message in a `data:`
 //! line — [`parse_sse_message`] handles the latter.
 //!
-//! The WASM instance lives across tool invocations, so the negotiated
+//! A component instance lives across tool invocations, so the negotiated
 //! protocol version (and session id, when one exists) is cached in a static
-//! and reused until the configuration changes or the plugin shuts down.
+//! and reused until the configuration changes or the instance goes away. The
+//! cache is per instance: the manifest keeps `concurrency` at 1, and an
+//! instance the host discards (a missed deadline) re-initialises.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -144,7 +146,7 @@ fn decode_reply(
         return Err(format!(
             "Kaiad rejected the credential ({status}). Check the token exists, is not revoked, \
              and its scopes include mcp.read — plus mcp.write for mutating tools \
-             (kaiad_configure to update it)."
+             (an operator updates it in Settings → Plugins → kaiad-manager)."
         ));
     }
     // A stateful SDK server answers a stale/unknown session with 400/404
@@ -152,7 +154,7 @@ fn decode_reply(
     if (status == 400 || status == 404) && body.to_ascii_lowercase().contains("session") {
         return Ok(Reply::Expired);
     }
-    if status == 202 || (status >= 200 && status < 300 && body.trim().is_empty()) {
+    if status == 202 || ((200..300).contains(&status) && body.trim().is_empty()) {
         return Ok(Reply::Accepted);
     }
     let message = if content_type.contains("text/event-stream") {

@@ -12,7 +12,7 @@ every Peckboard session as MCP tools.
 | `kaiad_status` | Configuration + connectivity diagnostics: handshake, server info, negotiated protocol version, and the tool catalog your credential's scopes expose. |
 | `kaiad_list_tools` | The live catalog (services & deployments, builds, the built-in registry, agents, operators, incidents). Compact by default; `names:[…]` returns full input schemas. |
 | `kaiad_call` | Proxy one tool invocation (`tools/call`) to the Kaiad MCP server, e.g. `{"name":"list_services","arguments":{}}`. |
-| `kaiad_configure` | Set `base_url` / `api_key` and verify the connection. |
+| `kaiad_configure` | Answers where to configure the connection (Settings); it changes nothing. |
 
 Deliberately a passthrough surface rather than a static mirror of Kaiad's
 tools: the catalog is discovered live, so it always matches your Kaiad version
@@ -32,34 +32,18 @@ and your credential's scopes, and it doesn't bloat every session's tool list.
    # => { "token": "kop_...", ... }
    ```
 
-2. Install this plugin from the Peckboard plugin registry and approve it. It
-   asks for two permissions:
-   - `provide_mcp_tools` — contribute the four tools above;
-   - `http_request` — outbound HTTP **including private/LAN targets** (that is
-     how it reaches a self-hosted Kaiad panel; approve accordingly).
-3. Configure, either
-   - **in the Settings UI** (recommended, secret-free): Settings → Plugins →
-     kaiad-manager → Settings — the plugin declares `base_url` (URL) and
-     `api_key` (secret) in its manifest, so Peckboard renders the form and
-     stores both in the plugin's settings, or
-   - from any session: `kaiad_configure` with
-     `{"base_url":"https://panel.example.com","api_key":"kop_…"}` (the token
-     passes through the chat transcript), or
-   - in Peckboard's `config.json` (re-applied on every start, wins over the
-     other two):
-
-     ```json
-     {
-       "plugins": {
-         "kaiad-manager": {
-           "config": {
-             "base_url": "https://panel.example.com",
-             "api_key": "kop_xxxxxxxxxxxxxxxxxxxx"
-           }
-         }
-       }
-     }
-     ```
+2. Install this plugin from the Peckboard plugin registry and grant it. It
+   requests:
+   - `settings` — read its own settings;
+   - `secrets` — read the secret `api_key`;
+   - `http` — outbound HTTP to **the origin in setting `base_url` only**, with
+     LAN and loopback addresses allowed (that is how it reaches a self-hosted
+     Kaiad panel; untick them at consent if your panel is public).
+3. Configure in Settings → Plugins → kaiad-manager → Settings: `base_url`
+   (e.g. `https://panel.example.com`) and `api_key` (secret, `kop_…`). Both
+   are written only through the admin settings API: the plugin cannot change
+   the origin it may reach or its credential, so `kaiad_configure` only points
+   here, and Peckboard's `config.json` no longer seeds them.
 
 4. `kaiad_status` should report `connected: true` and the tool catalog.
 
@@ -74,27 +58,32 @@ so no `Mcp-Session-Id` header is exchanged; if a stateful deployment does
 issue one, the client honours it (echoes it on every request, re-initialises
 once on expiry, `DELETE`s it on shutdown). Slow calls are expected — a
 `trigger_build` or an `attach_service_to_agent` deploy takes tens of
-seconds — so the manifest declares `call_timeout_secs: 120`.
+seconds — so the manifest sets `deadline_secs: 120`.
 
-Outbound HTTP goes through Peckboard's `peckboard_http_request` host function
-(the WASM sandbox has no network); Peckboard ≥ the version introducing that
-host function is required (`min_peckboard` in the registry entry).
+Outbound HTTP goes through Peckboard's `http-request` host function (the
+component has no network of its own); the host checks every request against
+the granted origin after DNS resolution.
 
 ## Build
 
+A WebAssembly component for `wasm32-wasip2`, packed with `manifest.json` by
+`peck-plugin` (from the Peckboard plugin SDK):
+
 ```bash
 ./build.sh
-# → target/wasm32-unknown-unknown/release/peckboard_kaiad_manager_plugin.wasm
+# → dist/kaiad-manager.wasm
 ```
 
-Copy the artifact to `<dataDir>/plugins/kaiad-manager.wasm` (the file stem is
-the plugin id) and restart Peckboard, or install via the registry.
+Install it from the Plugins screen or the registry. Pushing to
+`component-port` or a `v*` tag runs `.github/workflows/release.yml`, which
+builds, packs and checks it with the SDK's reusable workflow.
 
 ## Tests
 
 - `cargo test` — host-target unit tests (SSE parsing, response decoding,
-  endpoint normalisation, verdict shapes; no network, no wasm).
-- Peckboard core's `tests/kaiad_manager_plugin.rs` drives the built wasm
-  end-to-end against a mock Kaiad MCP endpoint on loopback (stateless
-  handshake, SSE and JSON framings, scope-error surfacing, slow calls). Build
-  the wasm first or the test skips.
+  endpoint normalisation, the manifest, and the tools against a fake
+  stateless Kaiad endpoint through `peckboard_plugin_sdk::host::mock`,
+  including a denied secret read; no network, no wasm).
+- `scripts/plugin-smoke/kaiad-manager.json` in the Peckboard repository runs
+  the packed component in a scratch Peckboard against a fixture Kaiad MCP
+  endpoint on loopback.

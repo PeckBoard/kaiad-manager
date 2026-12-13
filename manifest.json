@@ -1,0 +1,100 @@
+{
+  "id": "kaiad-manager",
+  "name": "Kaiad Manager",
+  "version": "1.0.0",
+  "description": "Manage a Kaiad control plane from Peckboard sessions: bridges Kaiad's hosted MCP server (services, deployments, builds, registry, agents, incidents) as MCP tools, served as a WASM plugin.",
+  "concurrency": 1,
+  "deadline_secs": 120,
+  "capabilities": [
+    "settings",
+    "secrets",
+    "http"
+  ],
+  "network": {
+    "origin_settings": [
+      "base_url"
+    ],
+    "lan": true,
+    "loopback": true
+  },
+  "secrets": [
+    "api_key"
+  ],
+  "hooks": [
+    "mcp.tool.invoke"
+  ],
+  "settings": [
+    {
+      "id": "base_url",
+      "label": "Kaiad panel URL",
+      "type": "url",
+      "description": "Root URL of the Kaiad control plane (panel), e.g. \"https://panel.example.com\" — /mcp is appended automatically (a full …/mcp URL is also accepted).",
+      "placeholder": "https://panel.example.com"
+    },
+    {
+      "id": "api_key",
+      "label": "API credential token",
+      "type": "string",
+      "description": "Kaiad API credential used as the Bearer token (\"kop_…\") with the mcp.read scope — plus mcp.write to run mutating tools. Mint one in the Kaiad panel under API Credentials (or POST /api/v1/admin/api-credentials).",
+      "placeholder": "kop_…",
+      "secret": true
+    }
+  ],
+  "mcp_tools": [
+    {
+      "name": "kaiad_status",
+      "description": "Check the Kaiad connection: whether base_url/api_key are configured, and if so handshake with the Kaiad MCP endpoint and report server info, negotiated protocol version, the server's usage instructions, and which tools the configured credential's scopes expose. Start here when Kaiad tools misbehave.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kaiad_list_tools",
+      "description": "List the control-plane tools the configured Kaiad credential can use — services & deployments, builds, the built-in registry, agents, operators, incidents. Returns a compact name + description catalog (with read-only/destructive hints); pass names:[…] to fetch the full JSON input schemas of specific tools before invoking them with kaiad_call.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Return full definitions (including input schema) for just these tool names, e.g. [\"create_service\"]. Omit for the compact catalog of every available tool."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kaiad_call",
+      "description": "Invoke one Kaiad tool by name (e.g. list_services, trigger_build, attach_service_to_agent) with arguments matching its input schema — discover names with kaiad_list_tools and schemas via its names:[…] parameter. The call is proxied to the configured Kaiad control plane's MCP server and bounded by the credential's scopes (mutating tools need mcp.write). delete_* and detach tools take effect immediately; be sure before deleting.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The Kaiad tool to invoke, e.g. \"list_services\"."
+          },
+          "arguments": {
+            "type": "object",
+            "description": "Arguments per that tool's input schema (kaiad_list_tools with names:[…] shows it). Omit for tools that take none."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kaiad_configure",
+      "description": "Explains where the Kaiad connection is configured. The Kaiad panel URL (base_url) and API credential (api_key) are set by the operator in Settings → Plugins → kaiad-manager; a plugin cannot write them, so this tool changes nothing and answers with that instruction. Use kaiad_status to check the connection.",
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

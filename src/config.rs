@@ -1,18 +1,12 @@
 //! Plugin configuration: where the target Kaiad control plane lives and how
 //! to authenticate against it.
 //!
-//! The two values (`base_url`, `api_key`) are stored in the plugin's own
-//! settings namespace (`peckboard_get/set_plugin_setting`). They get there in
-//! one of three ways:
-//!
-//! - the operator edits them in Peckboard's Settings UI (Plugins →
-//!   kaiad-manager → Settings) — the manifest declares both fields, and the
-//!   form writes the same settings rows read here;
-//! - the operator puts them in Peckboard's `config.json` under
-//!   `plugins.kaiad-manager.config` — the plugin's `init` export seeds the
-//!   settings from that block on every (re)start, so the file wins; or
-//! - a session calls the `kaiad_configure` tool (convenient, but the token
-//!   then passes through the chat transcript).
+//! The two values (`base_url`, `api_key`) are plugin settings the operator
+//! edits in Peckboard's Settings UI (Plugins → kaiad-manager → Settings).
+//! `base_url` names the only origin the plugin's network grant reaches and
+//! `api_key` is a secret, so both are written only through the admin
+//! settings API: the plugin reads them (`get-plugin-setting`) and never
+//! writes them. Peckboard's `config.json` no longer seeds them.
 
 use crate::host::{HostFn, call_host};
 
@@ -65,14 +59,7 @@ pub fn load() -> Result<Config, String> {
     let base_url = get_setting("base_url")?.unwrap_or_default();
     let api_key = get_setting("api_key")?.unwrap_or_default();
     if base_url.trim().is_empty() || api_key.trim().is_empty() {
-        return Err(
-            "kaiad-manager is not configured. Set the Kaiad panel URL and API credential in \
-             Settings → Plugins → kaiad-manager, or set base_url (e.g. \
-             \"https://panel.example.com\") and api_key (a Kaiad API credential, \"kop_…\", with \
-             the mcp.read/mcp.write scopes) with the kaiad_configure tool, or put them in \
-             Peckboard's config.json under plugins.kaiad-manager.config and restart."
-                .to_string(),
-        );
+        return Err(NOT_CONFIGURED.to_string());
     }
     Ok(Config {
         base_url: base_url.trim().to_string(),
@@ -90,13 +77,11 @@ pub fn get_setting(key: &str) -> Result<Option<String>, String> {
     })
 }
 
-pub fn set_setting(key: &str, value: &str) -> Result<(), String> {
-    call_host(
-        HostFn::SetPluginSetting,
-        &serde_json::json!({ "key": key, "value": value }),
-    )?;
-    Ok(())
-}
+/// Where the connection is configured, for an unconfigured plugin.
+pub const NOT_CONFIGURED: &str = "kaiad-manager is not configured. Configure this in Settings: an \
+     operator sets the Kaiad panel URL (base_url, e.g. \"https://panel.example.com\") and API \
+     credential (api_key, a Kaiad API credential \"kop_…\" with the mcp.read/mcp.write scopes) \
+     in Settings → Plugins → kaiad-manager.";
 
 #[cfg(test)]
 mod tests {
